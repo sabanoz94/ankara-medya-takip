@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from fpdf import FPDF
 
-APP_VERSION = "v0.2"
+APP_VERSION = "v0.2.1"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -191,7 +191,7 @@ def classify_importance(title, summary, category):
 
 
 def fetch_feed(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.2 (RSS reader)"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.1 (RSS reader)"}
     try:
         response = requests.get(url, headers=headers, timeout=18)
         response.raise_for_status()
@@ -217,7 +217,7 @@ def fetch_feed(url, label=None):
         return [], str(exc)
 
 
-def all_terms():
+def default_terms_list():
     return [(cat, term.strip()) for cat, terms in DEFAULT_TERMS.items() for term in terms if term.strip()]
 
 
@@ -225,14 +225,14 @@ def google_query(term):
     return GOOGLE_NEWS_RSS.format(query=quote(term))
 
 
-def collect(terms, extra_feeds):
+def collect(active_terms, extra_feeds):
     conn = db()
     new_count = 0
     errors = []
     collected = []
     targets = []
 
-    for category, term in terms:
+    for category, term in active_terms:
         targets.append((google_query(term), f"Google Haberler · {category}", category, term, "Haber"))
 
     for line in extra_feeds.splitlines():
@@ -249,6 +249,8 @@ def collect(terms, extra_feeds):
             ch_type = detect_channel_type(feed_url, custom_label)
             targets.append((feed_url, custom_label, "Sosyal ve açık kaynak", "", ch_type))
 
+    all_searchable_terms = [t for _, t in active_terms]
+
     for url, label, category, term, ch_type in targets:
         items, error = fetch_feed(url, label)
         if error:
@@ -257,8 +259,10 @@ def collect(terms, extra_feeds):
         for item in items:
             haystack_raw = f"{item['title']} {item['summary']}"
             haystack = haystack_raw.casefold()
-            matched = [t for _, t in terms if t.casefold() in haystack]
-            if term and term.casefold() not in haystack:
+            matched = [t for t in all_searchable_terms if t.casefold() in haystack]
+
+            # Metinde tam geçmese bile arama terimiyle geldiyse ve alakalıysa not düş
+            if term and not matched:
                 matched.append(term)
 
             district, neighborhoods = extract_locations(haystack_raw)
@@ -302,6 +306,7 @@ def load_articles():
         df["neighborhoods"] = df["neighborhoods"].fillna("")
         df["importance"] = df["importance"].fillna("Bilgilendirme")
         df["channel_type"] = df["channel_type"].fillna("Haber")
+        df["matched_terms"] = df["matched_terms"].fillna("")
         for idx, row in df.iterrows():
             if row["district"] == "Belirtilmemiş" and not row["neighborhoods"]:
                 d, n = extract_locations(f"{row['title']} {row['summary']}")
@@ -500,7 +505,10 @@ def build_executive_pdf(events, period_label):
 
 def main():
     st.title("📰 Ankara Medya ve Gündem Takip")
-    st.caption(f"{APP_VERSION} · Konu gruplandırma, ilçe bazlı olay birleştirme, önem analizi ve yönetici raporu")
+    st.caption(f"{APP_VERSION} · Anahtar kelime filtreli, ilçe bazlı olay birleştirme ve önem analizi")
+
+    base_terms = default_terms_list()
+    base_map = {t.casefold(): (cat, t) for cat, t in base_terms}
 
     with st.sidebar:
         st.header("Kontrol paneli")
@@ -519,7 +527,7 @@ def main():
         st.subheader("Anahtar kelimeler")
         terms_text = st.text_area(
             "Her satıra bir kelime/ifade",
-            value="\n".join(term for _, term in all_terms()),
+            value="\n".join(term for _, term in base_terms),
             height=200
         )
 
@@ -530,7 +538,6 @@ def main():
             placeholder="YouTube Kanal RSS | https://www.youtube.com/feeds/videos.xml?channel_id=...\nKurum RSS | https://ornek.gov.tr/rss.xml",
             height=100
         )
-        st.caption("YouTube kanal/arama RSS veya erişime açık RSS/sosyal beslemeler eklenebilir.")
 
         st.divider()
         window_hours = st.slider("Olay birleştirme penceresi (saat)", min_value=3, max_value=48, value=12, step=3)
@@ -538,16 +545,25 @@ def main():
         scan_button = st.button("🔎 Şimdi tara", type="primary", use_container_width=True)
         clear_button = st.button("Filtreleri temizle", use_container_width=True)
 
-    terms = all_terms()
-    custom_terms = [x.strip() for x in terms_text.splitlines() if x.strip()]
-    known = {t.casefold() for _, t in terms}
-    for t in custom_terms:
-        if t.casefold() not in known:
-            terms.append(("Özel anahtar kelime", t))
+    # Sadece kullanıcının kutuda bıraktığı kelimeler aktif olsun (tekrar ekleme yok)
+    active_terms = []
+    seen_cf = set()
+    for raw_line in terms_text.splitlines():
+        t = raw_line.strip()
+        if not t:
+            continue
+        cf = t.casefold()
+        if cf in seen_cf:
+            continue
+        seen_cf.add(cf)
+        if cf in base_map:
+            active_terms.append(base_map[cf])
+        else:
+            active_terms.append(("Özel anahtar kelime", t))
 
     if scan_button:
-        with st.spinner("Haber ve açık kaynaklar taranıyor, olaylar gruplanıyor..."):
-            count, errors = collect(terms, extra_feeds)
+        with st.spinner("Anahtar kelimelere göre kaynaklar taranıyor..."):
+            count, errors = collect(active_terms, extra_feeds)
         st.success(f"Tarama tamamlandı. {count} yeni içerik kaydedildi.")
         if errors:
             with st.expander(f"{len(errors)} kaynakta erişim sorunu"):
@@ -575,20 +591,36 @@ def main():
 
     st.divider()
     f1, f2, f3, f4 = st.columns([2, 1, 1, 1])
-    search = f1.text_input("Olay veya haberlerde ara", placeholder="Örn. Çankaya, Keçiören, elektrik, yangın...")
+    search = f1.text_input("Kelime / olay ara", placeholder="Örn. elektrik kesintisi, Keçiören, operasyon...")
     cats = ["Tümü"] + sorted([x for x in df["category"].dropna().unique()])
     category = f2.selectbox("Konu grubu", cats)
     districts_opt = ["Tümü"] + sorted([x for x in df["district"].dropna().unique()])
     district_filter = f3.selectbox("İlçe", districts_opt)
     period = f4.selectbox("Zaman", ["Tümü", "Son 24 saat", "Son 7 gün", "Son 30 gün"])
 
-    imp_filter = st.multiselect(
+    opt_col1, opt_col2 = st.columns([1, 2])
+    only_keyword_matched = opt_col1.checkbox(
+        "Yalnızca aktif anahtar kelimelerle eşleşenleri göster",
+        value=True
+    )
+    imp_filter = opt_col2.multiselect(
         "Önem seviyesi filtresi",
         ["Kritik", "Önemli", "Takip edilmeli", "Bilgilendirme"],
         default=["Kritik", "Önemli", "Takip edilmeli", "Bilgilendirme"]
     )
 
     view = df.copy()
+
+    # Aktif anahtar kelimelere göre filtreleme
+    if only_keyword_matched and active_terms:
+        active_words = [t.casefold() for _, t in active_terms]
+
+        def matches_active(row):
+            blob = f"{row.get('title', '')} {row.get('summary', '')} {row.get('matched_terms', '')}".casefold()
+            return any(w in blob for w in active_words)
+
+        view = view[view.apply(matches_active, axis=1)]
+
     if search:
         mask = (
             view["title"].fillna("").str.contains(search, case=False, regex=False) |
@@ -673,7 +705,7 @@ def main():
 
     st.divider()
     st.caption(
-        "Uyarı: Bu sürüm (v0.2) kural ve metin benzerliği tabanlı ücretsiz ön analiz sunar; "
+        "Uyarı: Bu sürüm (v0.2.1) kural ve metin benzerliği tabanlı ücretsiz ön analiz sunar; "
         "kritik gelişmeler mutlaka birincil ve resmî kaynaklardan teyit edilmelidir."
     )
 
