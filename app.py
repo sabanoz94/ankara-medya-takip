@@ -89,7 +89,6 @@ def db():
             collected_at TEXT
         )
     """)
-    # Mevcut v0.1 veritabanları için güvenli kolon ekleme
     existing_cols = {
         row[1] for row in conn.execute("PRAGMA table_info(articles)").fetchall()
     }
@@ -146,11 +145,9 @@ def extract_locations(text):
     clean_text = text or ""
     found_districts = []
     for d in ANKARA_DISTRICTS:
-        # İlçe adını veya ekli halini yakala (ör. Çankaya, Çankaya'da, Keçiören'de)
         if re.search(rf"\b{re.escape(d)}(?:'|’|\w)*", clean_text, flags=re.IGNORECASE):
             found_districts.append(d)
 
-    # Mahalle / Bulvar / Cadde / Sokak ifadelerini ayıkla
     loc_matches = re.findall(
         r"\b([A-ZÇĞİÖŞÜ][a-zçğıöşü]+(?:\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+){0,2})\s+(?:Mahallesi|Mah\.|Caddesi|Cad\.|Bulvarı|Blv\.|Meydanı|Köprüsü|Kavşağı)\b",
         clean_text
@@ -162,10 +159,6 @@ def extract_locations(text):
             neighborhoods.append(phrase)
 
     primary_district = found_districts[0] if found_districts else "Belirtilmemiş"
-    if len(found_districts) > 1:
-        # Birden fazla ilçe geçiyorsa ilk baskın ilçeyi al (yanlış birleşmeyi önlemek için)
-        primary_district = found_districts[0]
-
     return primary_district, ", ".join(neighborhoods[:6])
 
 
@@ -246,7 +239,6 @@ def collect(terms, extra_feeds):
         line = line.strip()
         if not line:
             continue
-        # İsteğe bağlı "Etiket | URL" formatını destekle
         if "|" in line:
             parts = [p.strip() for p in line.split("|", 1)]
             custom_label, feed_url = parts[0], parts[1]
@@ -310,7 +302,6 @@ def load_articles():
         df["neighborhoods"] = df["neighborhoods"].fillna("")
         df["importance"] = df["importance"].fillna("Bilgilendirme")
         df["channel_type"] = df["channel_type"].fillna("Haber")
-        # Eski kayıtlar için eksik alanları anında doldur
         for idx, row in df.iterrows():
             if row["district"] == "Belirtilmemiş" and not row["neighborhoods"]:
                 d, n = extract_locations(f"{row['title']} {row['summary']}")
@@ -352,13 +343,6 @@ IMPORTANCE_RANK = {
 
 
 def cluster_events(df, window_hours=12):
-    """
-    Yanlış birleştirmeyi önlemek için:
-    1) Konu (category) aynı olmalı
-    2) İlçe (district) farklıysa birleştirilmez (Belirtilmemiş olanlar yalnızca kendi içinde eşleşir)
-    3) Yayın zamanları window_hours penceresinde olmalı
-    4) Başlık benzerliği eşiği sağlanmalı
-    """
     if df.empty:
         return []
 
@@ -375,10 +359,8 @@ def cluster_events(df, window_hours=12):
         for cl in clusters:
             if cl["category"] != cat:
                 continue
-            # Farklı ilçelerdeki olayları kesin olarak ayır
             if cl["district"] != dist:
                 continue
-            # Zaman penceresi kontrolü
             if pd.notna(dt) and pd.notna(cl["last_dt"]):
                 if abs((dt - cl["last_dt"]).total_seconds()) > window_hours * 3600:
                     continue
@@ -418,22 +400,18 @@ def cluster_events(df, window_hours=12):
                     matched_cluster["first_dt"] = dt
                 if pd.isna(matched_cluster["last_dt"]) or dt >= matched_cluster["last_dt"]:
                     matched_cluster["last_dt"] = dt
-                    # En güncel gelişme başlık ve özetini güncelle
                     matched_cluster["title"] = row["title"]
                     matched_cluster["latest_summary"] = row["summary"] or row["title"]
 
-            # En yüksek önem seviyesini koru
             if IMPORTANCE_RANK.get(row["importance"], 9) < IMPORTANCE_RANK.get(matched_cluster["importance"], 9):
                 matched_cluster["importance"] = row["importance"]
 
-            # Mahalleleri birleştir
             existing_n = {x.lower() for x in matched_cluster["neighborhoods"]}
             for n in [x.strip() for x in (row["neighborhoods"] or "").split(",") if x.strip()]:
                 if n.lower() not in existing_n:
                     matched_cluster["neighborhoods"].append(n)
                     existing_n.add(n.lower())
 
-    # Önem derecesi ve son gelişme zamanına göre sırala
     for cl in clusters:
         unique_sources = {a["source"] for a in cl["articles"] if a.get("source")}
         cl["source_count"] = len(unique_sources)
@@ -465,6 +443,7 @@ def build_executive_pdf(events, period_label):
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=14)
     pdf.add_page()
+    usable_w = pdf.w - pdf.l_margin - pdf.r_margin
 
     font_path = find_unicode_font()
     if font_path:
@@ -473,39 +452,47 @@ def build_executive_pdf(events, period_label):
         safe_text = lambda s: str(s or "")
     else:
         font_name = "Helvetica"
-        # Fallback: Türkçe karakterleri ASCII karşılıklarına çevir
         tr_map = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
         safe_text = lambda s: str(s or "").translate(tr_map)
 
-    pdf.set_font(font_name, size=15)
-    pdf.cell(0, 10, safe_text(f"ANKARA YONETICI GUNDEM RAPORU ({APP_VERSION})"), ln=True)
+    def wrap_safe(txt, max_len=140):
+        cleaned = re.sub(r"\s+", " ", str(txt or "")).strip()
+        cleaned = re.sub(r"(\S{35})", r"\1 ", cleaned)
+        return safe_text(cleaned[:max_len])
+
+    pdf.set_font(font_name, size=14)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(usable_w, 9, wrap_safe(f"ANKARA YONETICI GUNDEM RAPORU ({APP_VERSION})", 100), ln=True)
 
     pdf.set_font(font_name, size=9)
     now_str = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M")
-    pdf.cell(0, 6, safe_text(f"Olusturulma: {now_str}  |  Donem: {period_label}  |  Olay Sayisi: {len(events)}"), ln=True)
-    pdf.ln(4)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(usable_w, 6, wrap_safe(f"Olusturulma: {now_str} | Donem: {period_label} | Olay: {len(events)}", 120), ln=True)
+    pdf.ln(3)
 
-    for idx, ev in enumerate(events[:40], start=1):
+    for idx, ev in enumerate(events[:30], start=1):
         loc_str = ev["district"]
         if ev["neighborhoods"]:
-            loc_str += f" ({', '.join(ev['neighborhoods'])})"
+            loc_str += f" ({', '.join(ev['neighborhoods'][:3])})"
         first_str = ev["first_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["first_dt"]) else "-"
         last_str = ev["last_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["last_dt"]) else "-"
 
         pdf.set_font(font_name, size=10)
-        header = f"{idx}. [{ev['importance'].upper()}] {ev['title'][:110]}"
-        pdf.multi_cell(0, 6, safe_text(header))
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(usable_w, 5.5, wrap_safe(f"{idx}. [{ev['importance'].upper()}] {ev['title']}", 120))
 
         pdf.set_font(font_name, size=8.5)
-        meta = f"Kategori: {ev['category']}  |  Bolge: {loc_str}  |  Ilk: {first_str} -> Son: {last_str}  |  Kaynak: {ev['source_count']}"
-        pdf.multi_cell(0, 5, safe_text(meta))
+        pdf.set_x(pdf.l_margin)
+        meta = f"Kategori: {ev['category']} | Bolge: {loc_str} | Ilk: {first_str} - Son: {last_str} | Kaynak: {ev['source_count']}"
+        pdf.multi_cell(usable_w, 5, wrap_safe(meta, 180))
 
-        summary_txt = (ev["latest_summary"] or "")[:360]
-        pdf.multi_cell(0, 5, safe_text(f"Degerlendirme / Son Gelisme: {summary_txt}"))
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(usable_w, 5, wrap_safe(f"Gelisme: {ev['latest_summary']}", 280))
 
-        sources_txt = ", ".join(ev["sources_list"][:8])
-        pdf.multi_cell(0, 5, safe_text(f"Kaynaklar: {sources_txt}"))
-        pdf.ln(3)
+        pdf.set_x(pdf.l_margin)
+        sources_txt = ", ".join(ev["sources_list"][:5])
+        pdf.multi_cell(usable_w, 5, wrap_safe(f"Kaynaklar: {sources_txt}", 180))
+        pdf.ln(2.5)
 
     out = pdf.output()
     return bytes(out) if isinstance(out, (bytes, bytearray)) else str(out).encode("latin-1", errors="replace")
@@ -631,14 +618,20 @@ def main():
             csv = view.drop(columns=["published_dt"], errors="ignore").to_csv(index=False).encode("utf-8-sig")
             st.download_button("⬇️ Ham haber CSV indir", csv, "ankara_haberleri_v02.csv", "text/csv", use_container_width=True)
         with d_col2:
-            pdf_bytes = build_executive_pdf(events, period)
-            st.download_button(
-                "📄 Yönetici gündem raporu (PDF) indir",
-                data=pdf_bytes,
-                file_name=f"ankara_gundem_raporu_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
+            if st.button("📄 Yönetici PDF raporu oluştur", use_container_width=True):
+                try:
+                    pdf_bytes = build_executive_pdf(events, period)
+                    st.session_state["pdf_report_bytes"] = pdf_bytes
+                except Exception as e:
+                    st.error(f"PDF üretilemedi: {e}")
+            if "pdf_report_bytes" in st.session_state:
+                st.download_button(
+                    "⬇️ PDF raporunu indir",
+                    data=st.session_state["pdf_report_bytes"],
+                    file_name=f"ankara_gundem_raporu_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True
+                )
 
         for ev in events[:120]:
             badge_map = {
