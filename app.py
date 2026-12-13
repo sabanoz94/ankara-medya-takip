@@ -589,8 +589,7 @@ def main():
     with st.sidebar:
         st.header("Kontrol paneli")
         auto = st.toggle("Otomatik yenileme", value=False)
-        interval = st.selectbox("Aralık", [5,10,15,30,60], index=1, func:=None or (lambda x: f"{x} dk")) if False else \
-                   st.selectbox("Aralık", [5,10,15,30,60], index=1, format_func=lambda x: f"{x} dk")
+                interval = st.selectbox("Aralık", [5,10,15,30,60], index=1, format_func=lambda x: f"{x} dk")
         if auto:
             try:
                 from streamlit_autorefresh import st_autorefresh
