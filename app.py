@@ -1,5 +1,4 @@
 import hashlib
-import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -13,7 +12,7 @@ import requests
 import streamlit as st
 from fpdf import FPDF
 
-APP_VERSION = "v0.3.2"
+APP_VERSION = "v0.3.3"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -284,7 +283,7 @@ def score_importance(title, summary, category):
 
 
 def fetch_rss(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.3.2"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.3.3"}
     try:
         resp = requests.get(url, headers=headers, timeout=18)
         resp.raise_for_status()
@@ -366,69 +365,4 @@ def collect_items(active_terms, extra_feeds):
             district, places = extract_district_and_places(raw_blob)
             imp = score_importance(item["title"], item["summary"], category)
 
-            item["channel_type"] = ch_type
-            item["matched_terms"] = ", ".join(dict.fromkeys(matched))
-            item["category"] = category
-            item["district"] = district
-            item["neighborhoods"] = places
-            item["importance"] = imp
-            item["collected_at"] = datetime.now(timezone.utc).isoformat()
-            all_items.append(item)
-
-    for item in all_items:
-        cur = conn.execute(
-            """
-            INSERT OR IGNORE INTO articles
-            (article_id, title, source, channel_type, published, url, summary,
-             matched_terms, category, district, neighborhoods, importance, collected_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                item["article_id"],
-                item["title"],
-                item["source"],
-                item["channel_type"],
-                item["published"],
-                item["url"],
-                item["summary"],
-                item["matched_terms"],
-                item["category"],
-                item["district"],
-                item["neighborhoods"],
-                item["importance"],
-                item["collected_at"],
-            ),
-        )
-        added += cur.rowcount
-
-    conn.commit()
-    conn.close()
-    return added, errors
-
-
-def load_data():
-    conn = get_db()
-    df = pd.read_sql_query("SELECT * FROM articles ORDER BY published DESC", conn)
-    conn.close()
-    if df.empty:
-        return df
-
-    df["published_dt"] = pd.to_datetime(df["published"], errors="coerce", utc=True)
-    df["district"] = df["district"].fillna("Belirtilmemiş")
-    df["neighborhoods"] = df["neighborhoods"].fillna("")
-    df["importance"] = df["importance"].fillna("Bilgilendirme")
-    df["channel_type"] = df["channel_type"].fillna("Haber")
-    df["matched_terms"] = df["matched_terms"].fillna("")
-
-    for i, r in df.iterrows():
-        if r["district"] == "Belirtilmemiş" and not r["neighborhoods"]:
-            d, p = extract_district_and_places(f"{r['title']} {r['summary']}")
-            df.at[i, "district"] = d
-            df.at[i, "neighborhoods"] = p
-        if not r["importance"]:
-            df.at[i, "importance"] = score_importance(r["title"], r["summary"], r["category"])
-    return df
-
-
-def tokenize_title(title):
-    stripped = re.sub
+            item["channel_type"]
