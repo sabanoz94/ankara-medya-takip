@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from fpdf import FPDF
 
-APP_VERSION = "v0.2.1"
+APP_VERSION = "v0.2.2"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -191,7 +191,7 @@ def classify_importance(title, summary, category):
 
 
 def fetch_feed(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.1 (RSS reader)"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.2 (RSS reader)"}
     try:
         response = requests.get(url, headers=headers, timeout=18)
         response.raise_for_status()
@@ -261,7 +261,6 @@ def collect(active_terms, extra_feeds):
             haystack = haystack_raw.casefold()
             matched = [t for t in all_searchable_terms if t.casefold() in haystack]
 
-            # Metinde tam geçmese bile arama terimiyle geldiyse ve alakalıysa not düş
             if term and not matched:
                 matched.append(term)
 
@@ -323,7 +322,7 @@ def normalize_title_tokens(title):
     stopwords = {
         "ankara", "da", "de", "ta", "te", "ve", "ile", "icin", "için",
         "bir", "bu", "son", "dakika", "yeni", "aciklama", "açıklama",
-        "haberi", "haberleri", "duyuruldu", "yapildi", "yapıldı"
+        "haberi", "haberleri", "duyuruldu", "yapildi", "yapıldı", "hakkinda", "hakkında"
     }
     tokens = [w for w in cleaned.split() if len(w) > 2 and w not in stopwords]
     return set(tokens), " ".join(tokens)
@@ -334,9 +333,10 @@ def titles_similar(t1, t2):
     tok2, norm2 = normalize_title_tokens(t2)
     if not tok1 or not tok2:
         return False
-    overlap = len(tok1 & tok2) / max(1, min(len(tok1), len(tok2)))
+    common = tok1 & tok2
+    overlap = len(common) / max(1, min(len(tok1), len(tok2)))
     ratio = SequenceMatcher(None, norm1, norm2).ratio()
-    return overlap >= 0.45 or ratio >= 0.52
+    return (len(common) >= 2 and overlap >= 0.38) or ratio >= 0.48
 
 
 IMPORTANCE_RANK = {
@@ -364,6 +364,7 @@ def cluster_events(df, window_hours=12):
         for cl in clusters:
             if cl["category"] != cat:
                 continue
+            # Farklı ilçelerdeki olayları asla birleştirme
             if cl["district"] != dist:
                 continue
             if pd.notna(dt) and pd.notna(cl["last_dt"]):
@@ -419,9 +420,11 @@ def cluster_events(df, window_hours=12):
 
     for cl in clusters:
         unique_sources = {a["source"] for a in cl["articles"] if a.get("source")}
+        unique_channels = sorted({a["channel_type"] for a in cl["articles"] if a.get("channel_type")})
         cl["source_count"] = len(unique_sources)
         cl["article_count"] = len(cl["articles"])
         cl["sources_list"] = sorted(unique_sources)
+        cl["channels_list"] = unique_channels
 
     clusters.sort(
         key=lambda c: (
@@ -465,6 +468,9 @@ def build_executive_pdf(events, period_label):
         cleaned = re.sub(r"(\S{35})", r"\1 ", cleaned)
         return safe_text(cleaned[:max_len])
 
+    crit_n = sum(1 for e in events if e["importance"] == "Kritik")
+    imp_n = sum(1 for e in events if e["importance"] == "Önemli")
+
     pdf.set_font(font_name, size=14)
     pdf.set_x(pdf.l_margin)
     pdf.cell(usable_w, 9, wrap_safe(f"ANKARA YONETICI GUNDEM RAPORU ({APP_VERSION})", 100), ln=True)
@@ -472,7 +478,7 @@ def build_executive_pdf(events, period_label):
     pdf.set_font(font_name, size=9)
     now_str = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M")
     pdf.set_x(pdf.l_margin)
-    pdf.cell(usable_w, 6, wrap_safe(f"Olusturulma: {now_str} | Donem: {period_label} | Olay: {len(events)}", 120), ln=True)
+    pdf.cell(usable_w, 6, wrap_safe(f"Olusturulma: {now_str} | Donem: {period_label} | Olay: {len(events)} (Kritik: {crit_n}, Onemli: {imp_n})", 140), ln=True)
     pdf.ln(3)
 
     for idx, ev in enumerate(events[:30], start=1):
@@ -492,10 +498,10 @@ def build_executive_pdf(events, period_label):
         pdf.multi_cell(usable_w, 5, wrap_safe(meta, 180))
 
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(usable_w, 5, wrap_safe(f"Gelisme: {ev['latest_summary']}", 280))
+        pdf.multi_cell(usable_w, 5, wrap_safe(f"Degerlendirme: {ev['importance']} oncelikli; {ev['source_count']} kaynakta yer aldi. Son gelisme: {ev['latest_summary']}", 300))
 
         pdf.set_x(pdf.l_margin)
-        sources_txt = ", ".join(ev["sources_list"][:5])
+        sources_txt = ", ".join(ev["sources_list"][:6])
         pdf.multi_cell(usable_w, 5, wrap_safe(f"Kaynaklar: {sources_txt}", 180))
         pdf.ln(2.5)
 
@@ -535,7 +541,7 @@ def main():
         st.subheader("Ek RSS / Sosyal / Açık Kaynak")
         extra_feeds = st.text_area(
             "Her satıra bir RSS URL (isteğe bağlı: Etiket | URL)",
-            placeholder="YouTube Kanal RSS | https://www.youtube.com/feeds/videos.xml?channel_id=...\nKurum RSS | https://ornek.gov.tr/rss.xml",
+            placeholder="YouTube | https://www.youtube.com/feeds/videos.xml?channel_id=...\nYouTube Arama | https://www.youtube.com/feeds/videos.xml?search_query=ankara+yangin",
             height=100
         )
 
@@ -545,7 +551,6 @@ def main():
         scan_button = st.button("🔎 Şimdi tara", type="primary", use_container_width=True)
         clear_button = st.button("Filtreleri temizle", use_container_width=True)
 
-    # Sadece kullanıcının kutuda bıraktığı kelimeler aktif olsun (tekrar ekleme yok)
     active_terms = []
     seen_cf = set()
     for raw_line in terms_text.splitlines():
@@ -598,12 +603,14 @@ def main():
     district_filter = f3.selectbox("İlçe", districts_opt)
     period = f4.selectbox("Zaman", ["Tümü", "Son 24 saat", "Son 7 gün", "Son 30 gün"])
 
-    opt_col1, opt_col2 = st.columns([1, 2])
+    opt_col1, opt_col2, opt_col3 = st.columns([1.3, 1, 2])
     only_keyword_matched = opt_col1.checkbox(
         "Yalnızca aktif anahtar kelimelerle eşleşenleri göster",
         value=True
     )
-    imp_filter = opt_col2.multiselect(
+    channels_opt = ["Tümü"] + sorted([x for x in df["channel_type"].dropna().unique()])
+    channel_filter = opt_col2.selectbox("Mecra / Kanal", channels_opt)
+    imp_filter = opt_col3.multiselect(
         "Önem seviyesi filtresi",
         ["Kritik", "Önemli", "Takip edilmeli", "Bilgilendirme"],
         default=["Kritik", "Önemli", "Takip edilmeli", "Bilgilendirme"]
@@ -611,7 +618,6 @@ def main():
 
     view = df.copy()
 
-    # Aktif anahtar kelimelere göre filtreleme
     if only_keyword_matched and active_terms:
         active_words = [t.casefold() for _, t in active_terms]
 
@@ -620,6 +626,9 @@ def main():
             return any(w in blob for w in active_words)
 
         view = view[view.apply(matches_active, axis=1)]
+
+    if channel_filter != "Tümü":
+        view = view[view["channel_type"] == channel_filter]
 
     if search:
         mask = (
@@ -657,58 +666,3 @@ def main():
                 except Exception as e:
                     st.error(f"PDF üretilemedi: {e}")
             if "pdf_report_bytes" in st.session_state:
-                st.download_button(
-                    "⬇️ PDF raporunu indir",
-                    data=st.session_state["pdf_report_bytes"],
-                    file_name=f"ankara_gundem_raporu_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
-                    mime="application/pdf",
-                    use_container_width=True
-                )
-
-        for ev in events[:120]:
-            badge_map = {
-                "Kritik": "🔴 Kritik",
-                "Önemli": "🟠 Önemli",
-                "Takip edilmeli": "🟡 Takip edilmeli",
-                "Bilgilendirme": "🔵 Bilgilendirme",
-            }
-            imp_badge = badge_map.get(ev["importance"], ev["importance"])
-            loc_label = ev["district"] if not ev["neighborhoods"] else f"{ev['district']} · {', '.join(ev['neighborhoods'])}"
-            first_str = ev["first_dt"].strftime("%d.%m.%Y %H:%M") if pd.notna(ev["first_dt"]) else "—"
-            last_str = ev["last_dt"].strftime("%d.%m.%Y %H:%M") if pd.notna(ev["last_dt"]) else "—"
-
-            with st.container(border=True):
-                top_left, top_right = st.columns([4, 1])
-                with top_left:
-                    st.markdown(f"### {ev['title']}")
-                    st.caption(
-                        f"**{imp_badge}**  ·  Konu: **{ev['category']}**  ·  "
-                        f"Bölge: **{loc_label}**  ·  **{ev['source_count']} kaynak** ({ev['article_count']} kayıt)"
-                    )
-                with top_right:
-                    st.caption(f"İlk: {first_str}\nSon: {last_str}")
-
-                st.write(f"**Kısa özet / Son gelişme:** {ev['latest_summary'][:550]}{'…' if len(ev['latest_summary']) > 550 else ''}")
-
-                with st.expander(f"Olay ayrıntıları, kaynaklar ve bağlantılar ({ev['article_count']} kayıt)"):
-                    st.markdown(f"**Etkilenen ilçe ve mahalleler:** {loc_label}")
-                    st.markdown(f"**İlk haber yayınlanma zamanı:** {first_str}")
-                    st.markdown(f"**Son gelişme zamanı:** {last_str}")
-                    st.markdown(f"**Yayımlayan kaynaklar ({ev['source_count']}):** {', '.join(ev['sources_list']) or '—'}")
-                    st.divider()
-                    for art in sorted(ev["articles"], key=lambda x: x["published"], reverse=True):
-                        st.markdown(f"- **[{art['source']}]** ({art['channel_type']} · {art['published']}) — {art['title']}")
-                        if art["url"]:
-                            st.markdown(f"  ↳ [Orijinal bağlantıya git]({art['url']})")
-    else:
-        st.warning("Seçtiğiniz filtrelerle eşleşen olay bulunamadı.")
-
-    st.divider()
-    st.caption(
-        "Uyarı: Bu sürüm (v0.2.1) kural ve metin benzerliği tabanlı ücretsiz ön analiz sunar; "
-        "kritik gelişmeler mutlaka birincil ve resmî kaynaklardan teyit edilmelidir."
-    )
-
-
-if __name__ == "__main__":
-    main()
