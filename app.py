@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from fpdf import FPDF
 
-APP_VERSION = "v0.2.4"
+APP_VERSION = "v0.2.5"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -145,8 +145,65 @@ def extract_locations(text):
     clean_text = text or ""
     found_districts = []
     for d in ANKARA_DISTRICTS:
-        if re.search(rf"\b{re.escape(d)}(?:'|’|\w)*", clean_text, flags=re.IGNORECASE):
+        if d.casefold() in clean_text.casefold():
             found_districts.append(d)
 
-    loc_matches = re.findall(
-        r"\
+    suffixes = (
+        "Mahallesi", "Mah.", "Caddesi", "Cad.",
+        "Bulvarı", "Blv.", "Meydanı", "Köprüsü", "Kavşağı"
+    )
+    neighborhoods = []
+    words = clean_text.split()
+    for i, w in enumerate(words):
+        clean_w = w.strip(",.;:!?()\"'“”‘’")
+        if clean_w in suffixes and i > 0:
+            start_idx = max(0, i - 2)
+            phrase = " ".join(words[start_idx : i + 1]).strip(",.;:!?()\"'“”‘’")
+            if phrase and phrase.lower() not in {x.lower() for x in neighborhoods}:
+                neighborhoods.append(phrase)
+
+    primary_district = found_districts[0] if found_districts else "Belirtilmemiş"
+    return primary_district, ", ".join(neighborhoods[:6])
+
+
+def classify_importance(title, summary, category):
+    text = f"{title} {summary}".casefold()
+    score = 0
+
+    for kw in CRITICAL_KEYWORDS:
+        if kw in text:
+            score += 4
+
+    for kw in IMPORTANT_KEYWORDS:
+        if kw in text:
+            score += 2
+
+    for kw in MONITOR_KEYWORDS:
+        if kw in text:
+            score += 1
+
+    if category in ("Afet ve acil durum", "Güvenlik ve asayiş"):
+        score += 1
+
+    if score >= 4:
+        return "Kritik"
+    if score >= 2:
+        return "Önemli"
+    if score >= 1:
+        return "Takip edilmeli"
+    return "Bilgilendirme"
+
+
+def fetch_feed(url, label=None):
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.5 (RSS reader)"}
+    try:
+        response = requests.get(url, headers=headers, timeout=18)
+        response.raise_for_status()
+        parsed = feedparser.parse(response.content)
+        items = []
+        for entry in parsed.entries:
+            source = label or ""
+            if not source:
+                source = (entry.get("source") or {}).get("title") or parsed.feed.get("title") or "Bilinmeyen kaynak"
+            link = entry.get("link", "")
+            title = clean_html
