@@ -13,7 +13,7 @@ import requests
 import streamlit as st
 from fpdf import FPDF
 
-APP_VERSION = "v0.3.1"
+APP_VERSION = "v0.3.2"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -284,7 +284,7 @@ def score_importance(title, summary, category):
 
 
 def fetch_rss(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.3.1"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.3.2"}
     try:
         resp = requests.get(url, headers=headers, timeout=18)
         resp.raise_for_status()
@@ -431,139 +431,4 @@ def load_data():
 
 
 def tokenize_title(title):
-    stripped = re.sub(r"[-|–—]+\s*[^-|–—]+$", "", title or "")
-    cleaned = re.sub(r"[^\w\sçğıöşüÇĞİÖŞÜ]", " ", stripped.casefold())
-    stops = {
-        "ankara",
-        "da",
-        "de",
-        "ta",
-        "te",
-        "ve",
-        "ile",
-        "icin",
-        "için",
-        "bir",
-        "bu",
-        "son",
-        "dakika",
-        "yeni",
-        "aciklama",
-        "açıklama",
-        "haberi",
-        "haberleri",
-    }
-    words = [w for w in cleaned.split() if len(w) > 2 and w not in stops]
-    return set(words), " ".join(words)
-
-
-def is_same_topic(t1, t2):
-    s1, n1 = tokenize_title(t1)
-    s2, n2 = tokenize_title(t2)
-    if not s1 or not s2:
-        return False
-    shared = s1 & s2
-    overlap = len(shared) / max(1, min(len(s1), len(s2)))
-    ratio = SequenceMatcher(None, n1, n2).ratio()
-    return (len(shared) >= 2 and overlap >= 0.38) or ratio >= 0.48
-
-
-def build_events(df, hours_window=12):
-    if df.empty:
-        return []
-
-    ordered = df.sort_values("published_dt", ascending=True).reset_index(drop=True)
-    events = []
-
-    for _, row in ordered.iterrows():
-        dt = row["published_dt"]
-        cat = row["category"] or "Diğer"
-        dist = row["district"] or "Belirtilmemiş"
-        title = row["title"] or ""
-
-        target = None
-        for ev in events:
-            if ev["category"] != cat:
-                continue
-            if ev["district"] != dist:
-                continue
-            if pd.notna(dt) and pd.notna(ev["last_dt"]):
-                if abs((dt - ev["last_dt"]).total_seconds()) > hours_window * 3600:
-                    continue
-            if is_same_topic(title, ev["anchor_title"]):
-                target = ev
-                break
-
-        entry = {
-            "source": row["source"],
-            "channel_type": row["channel_type"],
-            "url": row["url"],
-            "published": row["published"],
-            "title": row["title"],
-            "summary": row["summary"],
-        }
-
-        places_list = [p.strip() for p in (row["neighborhoods"] or "").split(",") if p.strip()]
-
-        if target is None:
-            events.append(
-                {
-                    "event_id": f"EVT-{len(events) + 1:04d}",
-                    "title": row["title"],
-                    "anchor_title": row["title"],
-                    "category": cat,
-                    "district": dist,
-                    "neighborhoods": places_list,
-                    "importance": row["importance"],
-                    "first_dt": dt,
-                    "last_dt": dt,
-                    "latest_summary": row["summary"] or row["title"],
-                    "articles": [entry],
-                }
-            )
-        else:
-            target["articles"].append(entry)
-            if pd.notna(dt):
-                if pd.isna(target["first_dt"]) or dt < target["first_dt"]:
-                    target["first_dt"] = dt
-                if pd.isna(target["last_dt"]) or dt >= target["last_dt"]:
-                    target["last_dt"] = dt
-                    target["title"] = row["title"]
-                    target["latest_summary"] = row["summary"] or row["title"]
-
-            if IMPORTANCE_RANK.get(row["importance"], 9) < IMPORTANCE_RANK.get(
-                target["importance"], 9
-            ):
-                target["importance"] = row["importance"]
-
-            known_p = {p.lower() for p in target["neighborhoods"]}
-            for p in places_list:
-                if p.lower() not in known_p:
-                    target["neighborhoods"].append(p)
-                    known_p.add(p.lower())
-
-    for ev in events:
-        srcs = {a["source"] for a in ev["articles"] if a.get("source")}
-        chs = sorted({a["channel_type"] for a in ev["articles"] if a.get("channel_type")})
-        ev["source_count"] = len(srcs)
-        ev["article_count"] = len(ev["articles"])
-        ev["sources_list"] = sorted(srcs)
-        ev["channels_list"] = chs
-
-    events.sort(
-        key=lambda e: (
-            IMPORTANCE_RANK.get(e["importance"], 9),
-            -(e["last_dt"].timestamp() if pd.notna(e["last_dt"]) else 0),
-        )
-    )
-    return events
-
-
-def find_font_file():
-    paths = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ]
-    for p in paths:
-        if os.path.exists(p):
+    stripped = re.sub
