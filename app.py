@@ -7,13 +7,14 @@ import hashlib
 import re
 import os
 import json
+import time
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from fpdf import FPDF
 
-APP_VERSION = "v0.4.0"
+APP_VERSION = "v0.4.1"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -62,7 +63,7 @@ Kurallar: Sadece verilen başlık/özete bak. "reason" en fazla 12 kelime. Yanı
 st.set_page_config(page_title=APP_TITLE, page_icon="📰", layout="wide")
 
 
-# ========== VERİTABANI (OTOMATİK SEÇİM) ==========
+# ========== VERİTABANI ==========
 def _secret(name, default=""):
     try:
         return st.secrets.get(name, default)
@@ -71,7 +72,7 @@ def _secret(name, default=""):
 
 
 USE_PG = bool(_secret("SUPABASE_DB_URL", ""))
-PH = "%s" if USE_PG else "?"  # placeholder
+PH = "%s" if USE_PG else "?"
 
 
 def db():
@@ -289,26 +290,44 @@ def ai_process_pending(provider, api_key, model, base_url=None,
     return processed, errors
 
 
-# ========== TOPLAMA ==========
-def fetch_feed(url, label=None):
-    headers = {"User-Agent": f"AnkaraMedyaTakip/{APP_VERSION}"}
-    try:
-        r = requests.get(url, headers=headers, timeout=18)
-        r.raise_for_status()
-        parsed = feedparser.parse(r.content)
-        items = []
-        for e in parsed.entries:
-            src = label or (e.get("source") or {}).get("title") or parsed.feed.get("title") or "Bilinmeyen"
-            link = e.get("link", "")
-            items.append({
-                "article_id": article_key(link, e.get("title", "")),
-                "title": clean_html(e.get("title", "Başlıksız")),
-                "source": src, "published": parse_date(e), "url": link,
-                "summary": clean_html(e.get("summary", "") or e.get("description", ""))[:2500],
-            })
-        return items, None
-    except Exception as ex:
-        return [], str(ex)
+# ========== TOPLAMA (İYİLEŞTİRİLMİŞ) ==========
+def fetch_feed(url, label=None, timeout=30, retries=2):
+    """RSS çek. Retry + gerçek tarayıcı UA + daha iyi hata mesajı."""
+    headers = {
+        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/122.0 Safari/537.36 AnkaraMedyaTakip/" + APP_VERSION),
+        "Accept": "application/rss+xml, application/xml, application/atom+xml, text/xml, */*",
+        "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+    }
+    last_err = None
+    for attempt in range(retries):
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout,
+                             allow_redirects=True)
+            if r.status_code != 200:
+                raise ValueError(f"HTTP {r.status_code}")
+            if len(r.content) < 80:
+                raise ValueError(f"Yanıt çok kısa ({len(r.content)} byte)")
+            parsed = feedparser.parse(r.content)
+            if not parsed.entries and not parsed.feed:
+                raise ValueError("RSS ayrıştırılamadı (boş içerik)")
+            items = []
+            for e in parsed.entries:
+                src = label or (e.get("source") or {}).get("title") or parsed.feed.get("title") or "Bilinmeyen"
+                link = e.get("link", "")
+                items.append({
+                    "article_id": article_key(link, e.get("title", "")),
+                    "title": clean_html(e.get("title", "Başlıksız")),
+                    "source": src, "published": parse_date(e), "url": link,
+                    "summary": clean_html(e.get("summary", "") or e.get("description", ""))[:2500],
+                })
+            return items, None
+        except Exception as ex:
+            last_err = ex
+            if attempt < retries - 1:
+                time.sleep(1.5)
+    return [], f"{type(last_err).__name__}: {str(last_err)[:200]}"
 
 
 def default_terms_list():
@@ -319,12 +338,15 @@ def google_query(term):
     return GOOGLE_NEWS_RSS.format(query=quote(term))
 
 
-def collect(active_terms, extra_feeds):
+def collect(active_terms, extra_feeds, require_match=True):
+    """require_match=True ise Google News sonuçlarında kelime eşleşmeyenleri ATLA."""
     conn = db()
     new_count, errors, collected, targets = 0, [], [], []
+    skipped_no_match = 0
 
     for cat, term in active_terms:
-        targets.append((google_query(term), f"Google · {cat}", cat, term, "Haber"))
+        targets.append((google_query(term), f"Google · {cat}", cat, term, "Haber",
+                        True))  # is_google=True
 
     for line in (extra_feeds or "").splitlines():
         line = line.strip()
@@ -334,17 +356,26 @@ def collect(active_terms, extra_feeds):
         else:
             lbl, u = "Ek Kaynak", line
         if u.startswith("http"):
-            targets.append((u, lbl, "Sosyal ve açık kaynak", "", detect_channel_type(u, lbl)))
+            targets.append((u, lbl, "Sosyal ve açık kaynak", "", detect_channel_type(u, lbl),
+                            False))  # is_google=False
 
     all_terms = [t for _, t in active_terms]
-    for url, label, cat, term, ch in targets:
+
+    for url, label, cat, term, ch, is_google in targets:
         items, err = fetch_feed(url, label)
         if err:
-            errors.append(f"{label}: {err}"); continue
+            errors.append(f"{label}: {err}")
+            continue
         for it in items:
             raw = f"{it['title']} {it['summary']}"
             hay = turkish_lower(raw)
             matched = [t for t in all_terms if turkish_lower(t) in hay]
+
+            # Google News için: eşleşme yoksa atla (yanlış pozitifleri önle)
+            if require_match and is_google and not matched:
+                skipped_no_match += 1
+                continue
+
             dist, neigh = extract_locations(raw)
             it.update({
                 "channel_type": ch,
@@ -366,7 +397,7 @@ def collect(active_terms, extra_feeds):
     cur.close()
     if not USE_PG: conn.commit()
     conn.close()
-    return new_count, errors
+    return new_count, errors, skipped_no_match
 
 
 def load_articles():
@@ -558,7 +589,8 @@ def main():
     with st.sidebar:
         st.header("Kontrol paneli")
         auto = st.toggle("Otomatik yenileme", value=False)
-        interval = st.selectbox("Aralık", [5,10,15,30,60], index=1, format_func=lambda x: f"{x} dk")
+        interval = st.selectbox("Aralık", [5,10,15,30,60], index=1, func:=None or (lambda x: f"{x} dk")) if False else \
+                   st.selectbox("Aralık", [5,10,15,30,60], index=1, format_func=lambda x: f"{x} dk")
         if auto:
             try:
                 from streamlit_autorefresh import st_autorefresh
@@ -570,6 +602,9 @@ def main():
         st.subheader("Anahtar kelimeler")
         terms_text = st.text_area("Her satıra bir ifade",
                                   value="\n".join(t for _, t in base_terms), height=180)
+        require_match = st.checkbox("Anahtar kelime eşleşmeyenleri ele (Google)",
+            value=True,
+            help="Google News sonuçlarında aktif kelime geçmiyorsa kaydetmez. Önerilir.")
 
         st.divider()
         st.subheader("Sosyal / açık kaynak RSS")
@@ -579,6 +614,20 @@ def main():
                          "YouTube | https://www.youtube.com/feeds/videos.xml?channel_id=XXX\n"
                          "Telegram · AFAD | https://rsshub.app/telegram/channel/AFAD"),
             height=110)
+        with st.expander("💡 RSSHub çalışmıyorsa"):
+            st.markdown("""
+**Alternatif mirror'lar** (URL'de `rsshub.app` yerine deneyin):
+- `https://rsshub.rssforever.com`
+- `https://rsshub.pseudoyu.com`
+- `https://rsshub.ktachibana.party`
+
+**YouTube kanal ID'si bulmak:** Kanal sayfası → sağ tık → "Sayfa kaynağını görüntüle" → `channel_id` arayın.
+
+**X (Twitter):** Resmî API ücretlidir, RSSHub köprüsü gerekir.
+""")
+
+        test_button = st.button("🧪 Kaynakları test et", use_container_width=True,
+            help="Tüm RSS kaynaklarını dener, hangisi çalışıyor / hangisi hata veriyor gösterir")
 
         st.divider()
         st.subheader("🤖 Yapay Zekâ")
@@ -591,7 +640,6 @@ def main():
         base_url = "https://generativelanguage.googleapis.com/v1beta/openai/" if ai_provider=="Google Gemini" \
                    else ("http://localhost:11434/v1" if ai_provider=="Ollama (yerel)" else "")
 
-        # Secrets'tan otomatik anahtar okuma
         secret_map = {"OpenAI":"OPENAI_API_KEY","Anthropic (Claude)":"ANTHROPIC_API_KEY",
                       "Google Gemini":"GEMINI_API_KEY"}
         ai_key = ""
@@ -619,14 +667,54 @@ def main():
         seen.add(cf)
         active_terms.append(base_map.get(cf, ("Özel anahtar kelime", t)))
 
+    # ---- TEST BUTONU ----
+    if test_button:
+        st.subheader("🧪 Kaynak test sonuçları")
+        st.caption("Bu işlem hiçbir şey kaydetmez, sadece kaynakları dener.")
+        with st.spinner("Kaynaklar test ediliyor..."):
+            results = []
+            # Google News örnek
+            if active_terms:
+                _, t0 = active_terms[0]
+                items, err = fetch_feed(google_query(t0), "Test Google")
+                results.append(("Google Haberler", t0, len(items), err))
+            # Ek RSS kaynaklar
+            for line in (extra_feeds or "").splitlines():
+                line = line.strip()
+                if not line: continue
+                if "|" in line:
+                    lbl, u = [p.strip() for p in line.split("|",1)]
+                else:
+                    lbl, u = "Ek", line
+                if not u.startswith("http"): continue
+                items, err = fetch_feed(u, lbl)
+                results.append((lbl, u, len(items), err))
+        if not results:
+            st.warning("Test edilecek kaynak yok. Anahtar kelime veya RSS URL girin.")
+        else:
+            for lbl, u, n, err in results:
+                short_u = u if len(u) < 90 else u[:87] + "..."
+                if err:
+                    st.error(f"❌ **{lbl}** — `{err}`\n\nURL: `{short_u}`")
+                elif n == 0:
+                    st.warning(f"⚠️ **{lbl}** — Bağlantı başarılı ama içerik yok.\n\nURL: `{short_u}`")
+                else:
+                    st.success(f"✅ **{lbl}** — {n} öğe alındı.\n\nURL: `{short_u}`")
+        st.divider()
+
+    # ---- TARAMA ----
     if scan_button:
         with st.spinner("Kaynaklar taranıyor..."):
-            cnt, errs = collect(active_terms, extra_feeds)
-        st.success(f"{cnt} yeni içerik kaydedildi.")
+            cnt, errs, skipped = collect(active_terms, extra_feeds, require_match=require_match)
+        msg = f"{cnt} yeni içerik kaydedildi."
+        if skipped > 0:
+            msg += f" ({skipped} alakasız Google sonucu elendi.)"
+        st.success(msg)
         if errs:
-            with st.expander(f"{len(errs)} kaynak hatası"):
-                for e in errs[:30]: st.write("• " + e)
+            with st.expander(f"⚠️ {len(errs)} kaynak hatası — tıklayın"):
+                for e in errs[:50]: st.write("• " + e)
 
+    # ---- AI ----
     if ai_button:
         prov_map = {"OpenAI":"openai","Anthropic (Claude)":"anthropic",
                     "Google Gemini":"openai","Ollama (yerel)":"openai"}
@@ -662,10 +750,19 @@ def main():
     dist_f = f3.selectbox("İlçe", ["Tümü"] + sorted(df["district"].dropna().unique()))
     period = f4.selectbox("Zaman", ["Tümü","Son 24 saat","Son 7 gün","Son 30 gün"])
 
-    imp_filter = st.multiselect("Önem", IMPORTANCE_LEVELS, default=IMPORTANCE_LEVELS)
+    oc1, oc2 = st.columns([1, 2])
+    only_matched_view = oc1.checkbox("Sadece anahtar kelime eşleşenler", value=False,
+        help="Toplanmış tüm haberler içinden yalnızca aktif kelimelerin geçtiği olanları göster")
+    imp_filter = oc2.multiselect("Önem", IMPORTANCE_LEVELS, default=IMPORTANCE_LEVELS)
     social_only = st.checkbox("Sadece sosyal medya", value=False)
 
     view = df.copy()
+    if only_matched_view and active_terms:
+        active_words = [turkish_lower(t) for _, t in active_terms]
+        def _m(row):
+            blob = turkish_lower(f"{row.get('title','')} {row.get('summary','')} {row.get('matched_terms','')}")
+            return any(w in blob for w in active_words)
+        view = view[view.apply(_m, axis=1)]
     if search:
         m = (view["title"].fillna("").str.contains(search, case=False, regex=False) |
              view["summary"].fillna("").str.contains(search, case=False, regex=False) |
