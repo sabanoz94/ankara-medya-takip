@@ -13,7 +13,7 @@ import requests
 import streamlit as st
 from fpdf import FPDF
 
-APP_VERSION = "v0.3"
+APP_VERSION = "v0.3.1"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -284,7 +284,7 @@ def score_importance(title, summary, category):
 
 
 def fetch_rss(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.3"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.3.1"}
     try:
         resp = requests.get(url, headers=headers, timeout=18)
         resp.raise_for_status()
@@ -567,28 +567,3 @@ def find_font_file():
     ]
     for p in paths:
         if os.path.exists(p):
-            return p
-    return None
-
-
-def make_pdf(events, period_label):
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=14)
-    pdf.add_page()
-    w = pdf.w - pdf.l_margin - pdf.r_margin
-
-    font_file = find_font_file()
-    if font_file:
-        pdf.add_font("TRFont", "", font_file)
-        fname = "TRFont"
-        fmt = lambda s: str(s or "")
-    else:
-        fname = "Helvetica"
-        tr_table = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-        fmt = lambda s: str(s or "").translate(tr_table)
-
-    def safe_line(text, limit=140):
-        clean = " ".join(str(text or "").split())
-        chunks = []
-        for word in clean.split(" "):
-            while len(word) > 35:
