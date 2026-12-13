@@ -63,7 +63,6 @@ Kurallar: Sadece verilen başlık/özete bak. "reason" en fazla 12 kelime. Yanı
 st.set_page_config(page_title=APP_TITLE, page_icon="📰", layout="wide")
 
 
-# ========== VERİTABANI ==========
 def _secret(name, default=""):
     try:
         return st.secrets.get(name, default)
@@ -128,7 +127,6 @@ def _insert_sql():
     return f"INSERT OR IGNORE INTO articles ({cols}) VALUES ({placeholders})"
 
 
-# ========== YARDIMCILAR ==========
 def parse_date(entry):
     for key in ("published", "updated"):
         raw = entry.get(key)
@@ -159,14 +157,19 @@ def turkish_lower(s):
 
 def detect_channel_type(url, label=""):
     u, l = (url or "").lower(), turkish_lower(label)
-    if "youtube.com" in u or "youtu.be" in u or "youtube" in l: return "YouTube"
-    if "t.me" in u or "telegram" in l: return "Telegram"
-    if "bsky.app" in u or "bluesky" in l: return "Bluesky"
-    if "mastodon" in u: return "Mastodon"
+    if "youtube.com" in u or "youtu.be" in u or "youtube" in l:
+        return "YouTube"
+    if "t.me" in u or "telegram" in l:
+        return "Telegram"
+    if "bsky.app" in u or "bluesky" in l:
+        return "Bluesky"
+    if "mastodon" in u:
+        return "Mastodon"
     if any(x in u for x in ["x.com", "twitter.com"]) or "/twitter/" in u or "/x/" in u \
        or any(x in l for x in ["x ·", "x/", "twitter"]):
         return "X (Twitter)"
-    if "rsshub" in u: return "RSS Köprüsü"
+    if "rsshub" in u:
+        return "RSS Köprüsü"
     return "Haber"
 
 
@@ -192,19 +195,25 @@ def classify_importance_rule(title, summary, category):
     text = turkish_lower(f"{title} {summary}")
     score = 0
     for kw in CRITICAL_KEYWORDS:
-        if turkish_lower(kw) in text: score += 4
+        if turkish_lower(kw) in text:
+            score += 4
     for kw in IMPORTANT_KEYWORDS:
-        if turkish_lower(kw) in text: score += 2
+        if turkish_lower(kw) in text:
+            score += 2
     for kw in MONITOR_KEYWORDS:
-        if turkish_lower(kw) in text: score += 1
-    if category in ("Afet ve acil durum", "Güvenlik ve asayiş"): score += 1
-    if score >= 4: return "Kritik"
-    if score >= 2: return "Önemli"
-    if score >= 1: return "Takip edilmeli"
+        if turkish_lower(kw) in text:
+            score += 1
+    if category in ("Afet ve acil durum", "Güvenlik ve asayiş"):
+        score += 1
+    if score >= 4:
+        return "Kritik"
+    if score >= 2:
+        return "Önemli"
+    if score >= 1:
+        return "Takip edilmeli"
     return "Bilgilendirme"
 
 
-# ========== AI ==========
 def _ai_call_openai(api_key, model, messages, base_url=None):
     from openai import OpenAI
     client = OpenAI(api_key=api_key, base_url=base_url or None)
@@ -241,7 +250,8 @@ def ai_classify_batch(provider, api_key, model, base_url, rows):
         data = json.loads(raw)
     except Exception:
         m = re.search(r"\[.*\]", raw, re.DOTALL)
-        if not m: raise ValueError("AI JSON döndürmedi")
+        if not m:
+            raise ValueError("AI JSON döndürmedi")
         data = json.loads(m.group(0))
     if isinstance(data, dict):
         data = data.get("items") or data.get("results") or []
@@ -249,7 +259,8 @@ def ai_classify_batch(provider, api_key, model, base_url, rows):
     out = []
     for it in data:
         imp = it.get("importance", "Bilgilendirme")
-        if imp not in IMPORTANCE_LEVELS: imp = "Bilgilendirme"
+        if imp not in IMPORTANCE_LEVELS:
+            imp = "Bilgilendirme"
         out.append((it.get("id"), imp, (it.get("reason") or "")[:200]))
     return out
 
@@ -265,34 +276,35 @@ def ai_process_pending(provider, api_key, model, base_url=None,
     rows = cur.fetchall()
     cur.close()
     if not rows:
-        conn.close(); return 0, []
+        conn.close()
+        return 0, []
 
     processed, errors = 0, []
     for i in range(0, len(rows), batch_size):
-        batch = rows[i:i+batch_size]
+        batch = rows[i:i + batch_size]
         try:
             results = ai_classify_batch(provider, api_key, model, base_url, batch)
             cur = conn.cursor()
             now = datetime.now(timezone.utc).isoformat()
             for art_id, imp, reason in results:
-                if not art_id: continue
+                if not art_id:
+                    continue
                 cur.execute(f"""UPDATE articles SET ai_importance={PH}, ai_reason={PH},
                                 ai_model={PH}, ai_processed_at={PH} WHERE article_id={PH}""",
                             (imp, reason, model, now, art_id))
                 processed += 1
             cur.close()
-            if not USE_PG: conn.commit()
+            if not USE_PG:
+                conn.commit()
         except Exception as e:
-            errors.append(f"Batch {i//batch_size+1}: {e}")
+            errors.append(f"Batch {i // batch_size + 1}: {e}")
         if progress_cb:
-            progress_cb((i+batch_size)/len(rows))
+            progress_cb((i + batch_size) / len(rows))
     conn.close()
     return processed, errors
 
 
-# ========== TOPLAMA (İYİLEŞTİRİLMİŞ) ==========
 def fetch_feed(url, label=None, timeout=30, retries=2):
-    """RSS çek. Retry + gerçek tarayıcı UA + daha iyi hata mesajı."""
     headers = {
         "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                        "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -303,8 +315,7 @@ def fetch_feed(url, label=None, timeout=30, retries=2):
     last_err = None
     for attempt in range(retries):
         try:
-            r = requests.get(url, headers=headers, timeout=timeout,
-                             allow_redirects=True)
+            r = requests.get(url, headers=headers, timeout=timeout, allow_redirects=True)
             if r.status_code != 200:
                 raise ValueError(f"HTTP {r.status_code}")
             if len(r.content) < 80:
@@ -319,7 +330,9 @@ def fetch_feed(url, label=None, timeout=30, retries=2):
                 items.append({
                     "article_id": article_key(link, e.get("title", "")),
                     "title": clean_html(e.get("title", "Başlıksız")),
-                    "source": src, "published": parse_date(e), "url": link,
+                    "source": src,
+                    "published": parse_date(e),
+                    "url": link,
                     "summary": clean_html(e.get("summary", "") or e.get("description", ""))[:2500],
                 })
             return items, None
@@ -339,25 +352,24 @@ def google_query(term):
 
 
 def collect(active_terms, extra_feeds, require_match=True):
-    """require_match=True ise Google News sonuçlarında kelime eşleşmeyenleri ATLA."""
     conn = db()
     new_count, errors, collected, targets = 0, [], [], []
     skipped_no_match = 0
 
     for cat, term in active_terms:
-        targets.append((google_query(term), f"Google · {cat}", cat, term, "Haber",
-                        True))  # is_google=True
+        targets.append((google_query(term), f"Google · {cat}", cat, term, "Haber", True))
 
     for line in (extra_feeds or "").splitlines():
         line = line.strip()
-        if not line: continue
+        if not line:
+            continue
         if "|" in line:
             lbl, u = [p.strip() for p in line.split("|", 1)]
         else:
             lbl, u = "Ek Kaynak", line
         if u.startswith("http"):
-            targets.append((u, lbl, "Sosyal ve açık kaynak", "", detect_channel_type(u, lbl),
-                            False))  # is_google=False
+            targets.append((u, lbl, "Sosyal ve açık kaynak", "",
+                            detect_channel_type(u, lbl), False))
 
     all_terms = [t for _, t in active_terms]
 
@@ -371,7 +383,6 @@ def collect(active_terms, extra_feeds, require_match=True):
             hay = turkish_lower(raw)
             matched = [t for t in all_terms if turkish_lower(t) in hay]
 
-            # Google News için: eşleşme yoksa atla (yanlış pozitifleri önle)
             if require_match and is_google and not matched:
                 skipped_no_match += 1
                 continue
@@ -380,7 +391,9 @@ def collect(active_terms, extra_feeds, require_match=True):
             it.update({
                 "channel_type": ch,
                 "matched_terms": ", ".join(dict.fromkeys(matched)),
-                "category": cat, "district": dist, "neighborhoods": neigh,
+                "category": cat,
+                "district": dist,
+                "neighborhoods": neigh,
                 "importance": classify_importance_rule(it["title"], it["summary"], cat),
                 "collected_at": datetime.now(timezone.utc).isoformat(),
             })
@@ -395,7 +408,8 @@ def collect(active_terms, extra_feeds, require_match=True):
             it["importance"], it["collected_at"]))
         new_count += cur.rowcount
     cur.close()
-    if not USE_PG: conn.commit()
+    if not USE_PG:
+        conn.commit()
     conn.close()
     return new_count, errors, skipped_no_match
 
@@ -404,27 +418,31 @@ def load_articles():
     conn = db()
     df = pd.read_sql_query("SELECT * FROM articles ORDER BY published DESC", conn)
     conn.close()
-    if df.empty: return df
+    if df.empty:
+        return df
     df["published_dt"] = pd.to_datetime(df["published"], errors="coerce", utc=True)
-    for col, default in [("district","Belirtilmemiş"),("neighborhoods",""),
-                         ("importance","Bilgilendirme"),("channel_type","Haber"),
-                         ("matched_terms",""),("ai_importance",""),("ai_reason","")]:
-        if col in df.columns: df[col] = df[col].fillna(default)
-        else: df[col] = default
+    for col, default in [("district", "Belirtilmemiş"), ("neighborhoods", ""),
+                         ("importance", "Bilgilendirme"), ("channel_type", "Haber"),
+                         ("matched_terms", ""), ("ai_importance", ""), ("ai_reason", "")]:
+        if col in df.columns:
+            df[col] = df[col].fillna(default)
+        else:
+            df[col] = default
     df["final_importance"] = df.apply(
-        lambda r: r["ai_importance"] if r["ai_importance"] in IMPORTANCE_LEVELS else r["importance"], axis=1)
+        lambda r: r["ai_importance"] if r["ai_importance"] in IMPORTANCE_LEVELS else r["importance"],
+        axis=1)
     df["final_reason"] = df.apply(
-        lambda r: r["ai_reason"] if r["ai_importance"] in IMPORTANCE_LEVELS else "", axis=1)
+        lambda r: r["ai_reason"] if r["ai_importance"] in IMPORTANCE_LEVELS else "",
+        axis=1)
     return df
 
 
-# ========== OLAY BİRLEŞTİRME ==========
 def normalize_title_tokens(title):
     t = re.sub(r"[-|–—]+\s*[^-|–—]+$", "", title or "")
     t = re.sub(r"[^\w\sçğıöşüÇĞİÖŞÜ]", " ", turkish_lower(t))
-    stop = {"ankara","da","de","ta","te","ve","ile","icin","için","bir","bu","son",
-            "dakika","yeni","aciklama","açıklama","haberi","haberleri","duyuruldu",
-            "yapildi","yapıldı","olan","olarak","daha","gibi","kadar"}
+    stop = {"ankara", "da", "de", "ta", "te", "ve", "ile", "icin", "için", "bir", "bu", "son",
+            "dakika", "yeni", "aciklama", "açıklama", "haberi", "haberleri", "duyuruldu",
+            "yapildi", "yapıldı", "olan", "olarak", "daha", "gibi", "kadar"}
     toks = [w for w in t.split() if len(w) > 2 and w not in stop]
     return set(toks), " ".join(toks)
 
@@ -432,14 +450,16 @@ def normalize_title_tokens(title):
 def titles_similar(t1, t2):
     s1, n1 = normalize_title_tokens(t1)
     s2, n2 = normalize_title_tokens(t2)
-    if not s1 or not s2: return False
+    if not s1 or not s2:
+        return False
     overlap = len(s1 & s2) / max(1, min(len(s1), len(s2)))
     ratio = SequenceMatcher(None, n1, n2).ratio()
     return overlap >= 0.45 or ratio >= 0.50
 
 
 def cluster_events(df, window_hours=12):
-    if df.empty: return []
+    if df.empty:
+        return []
     sdf = df.sort_values("published_dt", ascending=True).reset_index(drop=True)
     clusters = []
     buckets = {}
@@ -454,10 +474,11 @@ def cluster_events(df, window_hours=12):
             found = None
             for cl in local_clusters:
                 if pd.notna(dt) and pd.notna(cl["last_dt"]):
-                    if abs((dt - cl["last_dt"]).total_seconds()) > window_hours*3600:
+                    if abs((dt - cl["last_dt"]).total_seconds()) > window_hours * 3600:
                         continue
                 if titles_similar(title, cl["anchor_title"]):
-                    found = cl; break
+                    found = cl
+                    break
 
             entry = {"source": row["source"], "channel_type": row["channel_type"],
                 "url": row["url"], "published": row["published"], "title": row["title"],
@@ -466,7 +487,7 @@ def cluster_events(df, window_hours=12):
 
             if found is None:
                 neigh = [x.strip() for x in (row["neighborhoods"] or "").split(",") if x.strip()]
-                cl = {"event_id": f"EVT-{len(clusters)+len(local_clusters)+1:04d}",
+                cl = {"event_id": f"EVT-{len(clusters) + len(local_clusters) + 1:04d}",
                     "title": row["title"], "anchor_title": row["title"],
                     "category": cat, "district": dist, "neighborhoods": neigh,
                     "importance": row["final_importance"], "first_dt": dt, "last_dt": dt,
@@ -482,13 +503,15 @@ def cluster_events(df, window_hours=12):
                         found["last_dt"] = dt
                         found["title"] = row["title"]
                         found["latest_summary"] = row["summary"] or row["title"]
-                        if row["final_reason"]: found["latest_reason"] = row["final_reason"]
-                if IMPORTANCE_RANK.get(row["final_importance"],9) < IMPORTANCE_RANK.get(found["importance"],9):
+                        if row["final_reason"]:
+                            found["latest_reason"] = row["final_reason"]
+                if IMPORTANCE_RANK.get(row["final_importance"], 9) < IMPORTANCE_RANK.get(found["importance"], 9):
                     found["importance"] = row["final_importance"]
                 ex = {turkish_lower(x) for x in found["neighborhoods"]}
                 for n in [x.strip() for x in (row["neighborhoods"] or "").split(",") if x.strip()]:
                     if turkish_lower(n) not in ex:
-                        found["neighborhoods"].append(n); ex.add(turkish_lower(n))
+                        found["neighborhoods"].append(n)
+                        ex.add(turkish_lower(n))
         clusters.extend(local_clusters)
 
     for cl in clusters:
@@ -497,26 +520,29 @@ def cluster_events(df, window_hours=12):
         cl["article_count"] = len(cl["articles"])
         cl["sources_list"] = sorted(uniq)
         cl["channels"] = sorted({a["channel_type"] for a in cl["articles"]})
-    clusters.sort(key=lambda c: (IMPORTANCE_RANK.get(c["importance"],9),
+    clusters.sort(key=lambda c: (IMPORTANCE_RANK.get(c["importance"], 9),
         -(c["last_dt"].timestamp() if pd.notna(c["last_dt"]) else 0)))
     return clusters
 
 
-# ========== PDF ==========
 def find_unicode_font():
     for p in ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
               "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
               "C:\\Windows\\Fonts\\arial.ttf"]:
-        if os.path.exists(p): return p
+        if os.path.exists(p):
+            return p
     return None
 
 
 def build_executive_pdf(events, period_label, ai_used=False):
-    pdf = FPDF(); pdf.set_auto_page_break(auto=True, margin=14); pdf.add_page()
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
     W = pdf.w - pdf.l_margin - pdf.r_margin
     fp = find_unicode_font()
     if fp:
-        pdf.add_font("TR", "", fp); font = "TR"
+        pdf.add_font("TR", "", fp)
+        font = "TR"
         safe = lambda s: str(s or "")
     else:
         font = "Helvetica"
@@ -528,15 +554,18 @@ def build_executive_pdf(events, period_label, ai_used=False):
         c = re.sub(r"(\S{35})", r"\1 ", c)
         return safe(c[:n])
 
-    pdf.set_font(font, size=16); pdf.set_x(pdf.l_margin)
+    pdf.set_font(font, size=16)
+    pdf.set_x(pdf.l_margin)
     pdf.cell(W, 10, wr(f"ANKARA YONETICI GUNDEM RAPORU ({APP_VERSION})", 90), ln=True)
-    pdf.set_font(font, size=9); pdf.set_x(pdf.l_margin)
+    pdf.set_font(font, size=9)
+    pdf.set_x(pdf.l_margin)
     now_str = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M")
     pdf.cell(W, 6, wr(f"Olusturulma: {now_str} | Donem: {period_label} | Olay: {len(events)}"
                      f" | AI: {'AKTIF' if ai_used else 'KURAL TABANLI'}", 140), ln=True)
     pdf.ln(2)
 
-    pdf.set_font(font, size=10); pdf.cell(W, 6, "ONEM DAGILIMI", ln=True)
+    pdf.set_font(font, size=10)
+    pdf.cell(W, 6, "ONEM DAGILIMI", ln=True)
     pdf.set_font(font, size=9)
     for lvl in IMPORTANCE_LEVELS:
         n = sum(1 for e in events if e["importance"] == lvl)
@@ -545,19 +574,24 @@ def build_executive_pdf(events, period_label, ai_used=False):
 
     for lvl in IMPORTANCE_LEVELS:
         grp = [e for e in events if e["importance"] == lvl]
-        if not grp: continue
-        pdf.set_font(font, size=12); pdf.set_x(pdf.l_margin)
+        if not grp:
+            continue
+        pdf.set_font(font, size=12)
+        pdf.set_x(pdf.l_margin)
         pdf.cell(W, 8, wr(f"{lvl.upper()} ({len(grp)} olay)", 80), ln=True)
         pdf.ln(1)
         for i, ev in enumerate(grp[:15], start=1):
             loc = ev["district"]
-            if ev["neighborhoods"]: loc += f" ({', '.join(ev['neighborhoods'][:3])})"
+            if ev["neighborhoods"]:
+                loc += f" ({', '.join(ev['neighborhoods'][:3])})"
             first = ev["first_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["first_dt"]) else "-"
-            last  = ev["last_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["last_dt"]) else "-"
+            last = ev["last_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["last_dt"]) else "-"
 
-            pdf.set_font(font, size=10); pdf.set_x(pdf.l_margin)
+            pdf.set_font(font, size=10)
+            pdf.set_x(pdf.l_margin)
             pdf.multi_cell(W, 5.5, wr(f"{i}. {ev['title']}", 130))
-            pdf.set_font(font, size=8.5); pdf.set_x(pdf.l_margin)
+            pdf.set_font(font, size=8.5)
+            pdf.set_x(pdf.l_margin)
             pdf.multi_cell(W, 5, wr(f"Konu: {ev['category']} | Bolge: {loc} | Ilk: {first} - Son: {last} | "
                                     f"Kaynak: {ev['source_count']} ({', '.join(ev['channels'])})", 200))
             pdf.set_x(pdf.l_margin)
@@ -571,10 +605,9 @@ def build_executive_pdf(events, period_label, ai_used=False):
         pdf.ln(2)
 
     out = pdf.output()
-    return bytes(out) if isinstance(out, (bytes, bytearray)) else str(out).encode("latin-1","replace")
+    return bytes(out) if isinstance(out, (bytes, bytearray)) else str(out).encode("latin-1", "replace")
 
 
-# ========== ANA ==========
 def main():
     st.title("📰 Ankara Medya ve Gündem Takip")
     st.caption(f"{APP_VERSION} · AI önem analizi · olay birleştirme · sosyal medya · PDF rapor")
@@ -589,11 +622,12 @@ def main():
     with st.sidebar:
         st.header("Kontrol paneli")
         auto = st.toggle("Otomatik yenileme", value=False)
-                interval = st.selectbox("Aralık", [5,10,15,30,60], index=1, format_func=lambda x: f"{x} dk")
+        interval = st.selectbox("Aralık", [5, 10, 15, 30, 60], index=1,
+                                format_func=lambda x: f"{x} dk")
         if auto:
             try:
                 from streamlit_autorefresh import st_autorefresh
-                st_autorefresh(interval=interval*60*1000, key="ar")
+                st_autorefresh(interval=interval * 60 * 1000, key="ar")
             except Exception:
                 st.warning("streamlit-autorefresh yüklü değil.")
 
@@ -632,15 +666,15 @@ def main():
         st.subheader("🤖 Yapay Zekâ")
         ai_provider = st.selectbox("Sağlayıcı",
             ["Yok (kural tabanlı)", "OpenAI", "Anthropic (Claude)", "Google Gemini", "Ollama (yerel)"])
-        defaults = {"OpenAI":"gpt-4o-mini","Anthropic (Claude)":"claude-3-5-haiku-latest",
-                    "Google Gemini":"gemini-1.5-flash","Ollama (yerel)":"llama3.1"}
-        ai_model = st.text_input("Model", value=defaults.get(ai_provider,"")) \
+        defaults = {"OpenAI": "gpt-4o-mini", "Anthropic (Claude)": "claude-3-5-haiku-latest",
+                    "Google Gemini": "gemini-1.5-flash", "Ollama (yerel)": "llama3.1"}
+        ai_model = st.text_input("Model", value=defaults.get(ai_provider, "")) \
                    if ai_provider != "Yok (kural tabanlı)" else ""
-        base_url = "https://generativelanguage.googleapis.com/v1beta/openai/" if ai_provider=="Google Gemini" \
-                   else ("http://localhost:11434/v1" if ai_provider=="Ollama (yerel)" else "")
+        base_url = "https://generativelanguage.googleapis.com/v1beta/openai/" if ai_provider == "Google Gemini" \
+                   else ("http://localhost:11434/v1" if ai_provider == "Ollama (yerel)" else "")
 
-        secret_map = {"OpenAI":"OPENAI_API_KEY","Anthropic (Claude)":"ANTHROPIC_API_KEY",
-                      "Google Gemini":"GEMINI_API_KEY"}
+        secret_map = {"OpenAI": "OPENAI_API_KEY", "Anthropic (Claude)": "ANTHROPIC_API_KEY",
+                      "Google Gemini": "GEMINI_API_KEY"}
         ai_key = ""
         if ai_provider in secret_map:
             ai_key = _secret(secret_map[ai_provider], "")
@@ -660,32 +694,33 @@ def main():
     active_terms, seen = [], set()
     for line in terms_text.splitlines():
         t = line.strip()
-        if not t: continue
+        if not t:
+            continue
         cf = turkish_lower(t)
-        if cf in seen: continue
+        if cf in seen:
+            continue
         seen.add(cf)
         active_terms.append(base_map.get(cf, ("Özel anahtar kelime", t)))
 
-    # ---- TEST BUTONU ----
     if test_button:
         st.subheader("🧪 Kaynak test sonuçları")
         st.caption("Bu işlem hiçbir şey kaydetmez, sadece kaynakları dener.")
         with st.spinner("Kaynaklar test ediliyor..."):
             results = []
-            # Google News örnek
             if active_terms:
                 _, t0 = active_terms[0]
                 items, err = fetch_feed(google_query(t0), "Test Google")
                 results.append(("Google Haberler", t0, len(items), err))
-            # Ek RSS kaynaklar
             for line in (extra_feeds or "").splitlines():
                 line = line.strip()
-                if not line: continue
+                if not line:
+                    continue
                 if "|" in line:
-                    lbl, u = [p.strip() for p in line.split("|",1)]
+                    lbl, u = [p.strip() for p in line.split("|", 1)]
                 else:
                     lbl, u = "Ek", line
-                if not u.startswith("http"): continue
+                if not u.startswith("http"):
+                    continue
                 items, err = fetch_feed(u, lbl)
                 results.append((lbl, u, len(items), err))
         if not results:
@@ -701,7 +736,6 @@ def main():
                     st.success(f"✅ **{lbl}** — {n} öğe alındı.\n\nURL: `{short_u}`")
         st.divider()
 
-    # ---- TARAMA ----
     if scan_button:
         with st.spinner("Kaynaklar taranıyor..."):
             cnt, errs, skipped = collect(active_terms, extra_feeds, require_match=require_match)
@@ -711,43 +745,45 @@ def main():
         st.success(msg)
         if errs:
             with st.expander(f"⚠️ {len(errs)} kaynak hatası — tıklayın"):
-                for e in errs[:50]: st.write("• " + e)
+                for e in errs[:50]:
+                    st.write("• " + e)
 
-    # ---- AI ----
     if ai_button:
-        prov_map = {"OpenAI":"openai","Anthropic (Claude)":"anthropic",
-                    "Google Gemini":"openai","Ollama (yerel)":"openai"}
+        prov_map = {"OpenAI": "openai", "Anthropic (Claude)": "anthropic",
+                    "Google Gemini": "openai", "Ollama (yerel)": "openai"}
         prog = st.progress(0.0, text="AI analiz ediliyor...")
         with st.spinner("AI haberleri sınıflandırıyor..."):
             done, errs = ai_process_pending(prov_map[ai_provider], ai_key, ai_model,
-                base_url or None, progress_cb=lambda p: prog.progress(min(p,1.0)))
+                base_url or None, progress_cb=lambda p: prog.progress(min(p, 1.0)))
         prog.empty()
         st.success(f"{done} haber AI ile sınıflandırıldı.")
         if errs:
             with st.expander(f"{len(errs)} hata"):
-                for e in errs[:20]: st.write("• " + e)
+                for e in errs[:20]:
+                    st.write("• " + e)
 
     df = load_articles()
     if df.empty:
-        st.info("Henüz kayıt yok. Sol menüden **🔎 Şimdi tara**'ya basın."); return
+        st.info("Henüz kayıt yok. Sol menüden **🔎 Şimdi tara**'ya basın.")
+        return
 
     now = datetime.now(timezone.utc)
     recent = df[df["published_dt"] >= now - timedelta(days=1)]
     ai_count = int((df["ai_importance"].fillna("") != "").sum())
 
-    c1,c2,c3,c4,c5 = st.columns(5)
+    c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Ham kayıt", f"{len(df):,}")
     c2.metric("Son 24s", f"{len(recent):,}")
-    c3.metric("Kritik", f"{int((df['final_importance']=='Kritik').sum()):,}")
+    c3.metric("Kritik", f"{int((df['final_importance'] == 'Kritik').sum()):,}")
     c4.metric("Kaynak", f"{df['source'].nunique():,}")
     c5.metric("AI analizli", f"{ai_count:,}")
 
     st.divider()
-    f1,f2,f3,f4 = st.columns([2,1,1,1])
+    f1, f2, f3, f4 = st.columns([2, 1, 1, 1])
     search = f1.text_input("Ara", placeholder="Keçiören, kesinti, operasyon...")
     category = f2.selectbox("Konu", ["Tümü"] + sorted(df["category"].dropna().unique()))
     dist_f = f3.selectbox("İlçe", ["Tümü"] + sorted(df["district"].dropna().unique()))
-    period = f4.selectbox("Zaman", ["Tümü","Son 24 saat","Son 7 gün","Son 30 gün"])
+    period = f4.selectbox("Zaman", ["Tümü", "Son 24 saat", "Son 7 gün", "Son 30 gün"])
 
     oc1, oc2 = st.columns([1, 2])
     only_matched_view = oc1.checkbox("Sadece anahtar kelime eşleşenler", value=False,
@@ -759,7 +795,7 @@ def main():
     if only_matched_view and active_terms:
         active_words = [turkish_lower(t) for _, t in active_terms]
         def _m(row):
-            blob = turkish_lower(f"{row.get('title','')} {row.get('summary','')} {row.get('matched_terms','')}")
+            blob = turkish_lower(f"{row.get('title', '')} {row.get('summary', '')} {row.get('matched_terms', '')}")
             return any(w in blob for w in active_words)
         view = view[view.apply(_m, axis=1)]
     if search:
@@ -768,13 +804,17 @@ def main():
              view["district"].fillna("").str.contains(search, case=False, regex=False) |
              view["neighborhoods"].fillna("").str.contains(search, case=False, regex=False))
         view = view[m]
-    if category != "Tümü": view = view[view["category"]==category]
-    if dist_f != "Tümü": view = view[view["district"]==dist_f]
+    if category != "Tümü":
+        view = view[view["category"] == category]
+    if dist_f != "Tümü":
+        view = view[view["district"] == dist_f]
     if period != "Tümü":
-        d = {"Son 24 saat":1,"Son 7 gün":7,"Son 30 gün":30}[period]
+        d = {"Son 24 saat": 1, "Son 7 gün": 7, "Son 30 gün": 30}[period]
         view = view[view["published_dt"] >= now - timedelta(days=d)]
-    if imp_filter: view = view[view["final_importance"].isin(imp_filter)]
-    if social_only: view = view[~view["channel_type"].isin(["Haber"])]
+    if imp_filter:
+        view = view[view["final_importance"].isin(imp_filter)]
+    if social_only:
+        view = view[~view["channel_type"].isin(["Haber"])]
 
     events = cluster_events(view, window_hours)
     st.subheader(f"🧩 Birleştirilmiş olaylar · {len(events)} olay / {len(view)} içerik")
@@ -788,7 +828,7 @@ def main():
             if st.button("📄 Yönetici PDF raporu oluştur", use_container_width=True):
                 try:
                     st.session_state["pdf_report_bytes"] = build_executive_pdf(
-                        events, period, ai_used=ai_count>0)
+                        events, period, ai_used=ai_count > 0)
                 except Exception as e:
                     st.error(f"PDF hatası: {e}")
             if "pdf_report_bytes" in st.session_state:
@@ -796,29 +836,30 @@ def main():
                     f"ankara_gundem_{datetime.now():%Y%m%d_%H%M}.pdf", "application/pdf",
                     use_container_width=True)
 
-        badge = {"Kritik":"🔴","Önemli":"🟠","Takip edilmeli":"🟡","Bilgilendirme":"🔵"}
+        badge = {"Kritik": "🔴", "Önemli": "🟠", "Takip edilmeli": "🟡", "Bilgilendirme": "🔵"}
         for ev in events[:120]:
             loc = ev["district"] + (f" · {', '.join(ev['neighborhoods'])}" if ev["neighborhoods"] else "")
             first = ev["first_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["first_dt"]) else "—"
             last = ev["last_dt"].strftime("%d.%m %H:%M") if pd.notna(ev["last_dt"]) else "—"
             with st.container(border=True):
-                tl, tr = st.columns([4,1])
+                tl, tr = st.columns([4, 1])
                 with tl:
                     st.markdown(f"### {ev['title']}")
-                    src_badge = f"**{ev['source_count']} kaynak**" if ev['source_count']<5 \
+                    src_badge = f"**{ev['source_count']} kaynak**" if ev['source_count'] < 5 \
                                 else f"🔥 **{ev['source_count']} kaynak**"
-                    st.caption(f"{badge.get(ev['importance'],'')} **{ev['importance']}** · "
+                    st.caption(f"{badge.get(ev['importance'], '')} **{ev['importance']}** · "
                                f"{ev['category']} · {loc} · {src_badge} ({ev['article_count']} kayıt)")
                 with tr:
                     st.caption(f"İlk: {first}\nSon: {last}")
-                st.write(f"**Özet:** {ev['latest_summary'][:500]}{'…' if len(ev['latest_summary'])>500 else ''}")
+                st.write(f"**Özet:** {ev['latest_summary'][:500]}{'…' if len(ev['latest_summary']) > 500 else ''}")
                 if ev.get("latest_reason"):
                     st.info(f"**AI değerlendirmesi:** {ev['latest_reason']}")
                 with st.expander(f"Kaynaklar ve bağlantılar ({ev['article_count']})"):
                     st.markdown(f"**Kanallar:** {', '.join(ev['channels'])}")
                     for art in sorted(ev["articles"], key=lambda x: x["published"], reverse=True):
                         st.markdown(f"- **[{art['source']}]** ({art['channel_type']} · {art['published']}) — {art['title']}")
-                        if art["url"]: st.markdown(f"  ↳ [Bağlantı]({art['url']})")
+                        if art["url"]:
+                            st.markdown(f"  ↳ [Bağlantı]({art['url']})")
     else:
         st.warning("Filtreyle eşleşen olay yok.")
 
