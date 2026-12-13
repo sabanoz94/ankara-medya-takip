@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from fpdf import FPDF
 
-APP_VERSION = "v0.2.6"
+APP_VERSION = "v0.2.7"
 APP_TITLE = f"Ankara Medya ve Gündem Takip · {APP_VERSION}"
 DB_PATH = "ankara_medya.db"
 
@@ -195,7 +195,7 @@ def classify_importance(title, summary, category):
 
 
 def fetch_feed(url, label=None):
-    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.6 (RSS reader)"}
+    headers = {"User-Agent": "AnkaraMedyaTakip/0.2.7 (RSS reader)"}
     try:
         response = requests.get(url, headers=headers, timeout=18)
         response.raise_for_status()
@@ -320,27 +320,4 @@ def load_articles():
     return df
 
 
-def normalize_title_tokens(title):
-    cleaned = re.sub(r"[-|–—]+\s*[^-|–—]+$", "", title or "")
-    cleaned = re.sub(r"[^\w\sçğıöşüÇĞİÖŞÜ]", " ", cleaned.casefold())
-    stopwords = {
-        "ankara", "da", "de", "ta", "te", "ve", "ile", "icin", "için",
-        "bir", "bu", "son", "dakika", "yeni", "aciklama", "açıklama",
-        "haberi", "haberleri", "duyuruldu", "yapildi", "yapıldı", "hakkinda", "hakkında"
-    }
-    tokens = [w for w in cleaned.split() if len(w) > 2 and w not in stopwords]
-    return set(tokens), " ".join(tokens)
-
-
-def titles_similar(t1, t2):
-    tok1, norm1 = normalize_title_tokens(t1)
-    tok2, norm2 = normalize_title_tokens(t2)
-    if not tok1 or not tok2:
-        return False
-    common = tok1 & tok2
-    overlap = len(common) / max(1, min(len(tok1), len(tok2)))
-    ratio = SequenceMatcher(None, norm1, norm2).ratio()
-    return (len(common) >= 2 and overlap >= 0.38) or ratio >= 0.48
-
-
-IMPORTANCE_RANK
+def normalize_title_tokens
