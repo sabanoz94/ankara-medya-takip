@@ -1,7 +1,5 @@
-streamlit
-feedparser
-pandas
-requests
-fpdf2
-openai
-# İsteğe bağlı: streamlit-autorefresh, anthropic
+streamlit>=1.36
+feedparser>=6.0
+pandas>=2.0
+requests>=2.31
+reportlab>=4.0

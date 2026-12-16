@@ -1,45 +1,34 @@
-# Ankara Medya ve Gündem Takip — İlk Sürüm
+# Ankara Medya ve Gündem Takip v0.3
 
-Bu proje, Ankara gündemine ilişkin haberleri anahtar kelimeler üzerinden toplayan başlangıç web panelidir.
+## Özellikler
+- Anahtar kelime listesi
+- Google News RSS sorguları ve eklenebilir RSS kaynakları
+- Başlık/URL tekilleştirme
+- Tarih ve başlık benzerliğiyle yaklaşık olay gruplama
+- SQLite arşivi
+- Tarih aralığına göre PDF ve CSV raporu
 
-## Neler yapar?
-- Google Haberler RSS araması üzerinden varsayılan ve özel anahtar kelimelerle haber keşfeder.
-- Kullanıcının eklediği herkese açık RSS adreslerini tarar.
-- Haberleri SQLite veritabanında saklar ve URL/başlık üzerinden tekilleştirir.
-- Metin araması, kategori ve zaman filtresi sunar.
-- Sonuçları CSV olarak dışa aktarır.
-- Panel açıkken otomatik yenileme seçeneği sunar.
-
-## Kurulum
-Python 3.10 veya üzeri önerilir.
-
+## Yerel çalıştırma
+Python 3.10+ kurulu olmalı:
 ```bash
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Tarayıcıda genellikle `http://localhost:8501` açılır.
+## Streamlit Community Cloud
+1. GitHub deposunda `app.py` ve `requirements.txt` dosyalarını bu pakettekilerle değiştirin.
+2. Streamlit Community Cloud'da mevcut uygulamayı açın; ana dosya `app.py` olmalı.
+3. Uygulama ayarlarından Reboot / Reboot app yapın.
+4. Sol menüden anahtar kelime ve RSS kaynaklarını düzenleyin, kaydedin.
+5. `Şimdi tara` ile toplama başlatın.
 
-## Sürekli çalışma hakkında
-Bu sürümde otomatik yenileme, tarayıcı paneli açık ve oturum aktifken çalışır. Bilgisayar kapanırsa tarama durur.
-Gerçek 7/24 çalışma için uygulama bir sunucuya (VPS veya kurumun uygun gördüğü altyapı) dağıtılmalı ve
-tarama işi web arayüzünden bağımsız bir zamanlayıcı/işçi servisine taşınmalıdır.
+## Önemli sınırlamalar
+- Bu sürüm arka planda 7/24 çalışmaz; tarama panelde düğmeye basıldığında yapılır.
+- Streamlit Cloud üzerindeki yerel SQLite dosyası kalıcı veri deposu olarak garanti edilmez. Uzun süreli arşiv için sonraki sürümde Supabase/PostgreSQL bağlantısı kurulmalıdır.
+- RSS sunmayan siteler otomatik eklenmez. Google News sonuçları tüm yayınların eksiksiz indeksi değildir.
+- X, Instagram, Facebook yorumları gibi kapalı/kısıtlı içerikler bu sürümde taranmaz. Resmî API ve izin/ücret gereksinimleri ayrıca değerlendirilmelidir.
+- Olay gruplama sezgiseldir; insan kontrolü gerektirir.
+- PDF Türkçe karakter fontu kullanılan sunucunun varsayılan fontlarına bağlı olarak bazı ortamlarda farklı görünebilir. Gerekirse sonraki revizyonda Türkçe TTF fontu paketlenecektir.
 
-## Sosyal medya sınırı
-X, Instagram, Facebook ve YouTube içeriklerinin tamamına sınırsız erişim mümkün değildir.
-Sonraki aşamada resmî API erişimleri, izinler, ücretler ve platform kullanım şartları değerlendirilerek
-yalnızca erişime izin verilen içerikler entegre edilmelidir. Bu sürüm sosyal medya taraması yaptığını iddia etmez.
-
-## Güvenlik ve kurumsal kullanım
-Bu prototipte kullanıcı girişi, rol bazlı yetki, denetim kaydı ve kurumsal yedekleme yoktur.
-Kurum içi veya hassas kullanım öncesinde kimlik doğrulama, HTTPS, erişim kontrolü, loglama ve güvenlik incelemesi eklenmelidir.
-
-## Önemli
-Bu sistem haberleri keşfeder; doğruluk teyidi veya resmî ihbar/kriz yönetimi sistemi değildir.
-Kritik gelişmeler birincil/resmî kaynaklardan ayrıca doğrulanmalıdır.
+## Güvenlik
+API anahtarlarını, parolaları veya erişim tokenlarını GitHub'a yüklemeyin. Bu sürümde API anahtarı gerekmiyor.
